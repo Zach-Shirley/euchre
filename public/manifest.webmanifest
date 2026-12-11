@@ -1,0 +1,17 @@
+{
+  "name": "Euchre",
+  "short_name": "Euchre",
+  "description": "Partnership Euchre with a bot partner: call trumps, mind the bowers, go alone. First team to 10.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#05100c",
+  "theme_color": "#05100c",
+  "icons": [
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }
+  ]
+}
