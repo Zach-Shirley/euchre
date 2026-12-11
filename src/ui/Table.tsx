@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { suggestCall } from "../bots/bots";
 import { SUITS, SUIT_NAMES, SUIT_SYMBOLS, SUIT_TITLES, cardName, effectiveSuit, leftBower, suitOf, type Card, type Suit } from "../engine/cards";
 import { teamOf, type Call, type CallEntry, type CompletedTrick, type Play, type Seat, type Team } from "../engine/game";
@@ -13,18 +13,17 @@ import { TRICK_PAUSE_MS } from "./useLocalGame";
 const COLLECT_AFTER_MS = 980;
 const YOU: Seat = 0;
 
-/** Touch screens get tap-to-select, tap-again-to-play; a mouse plays on the first click. */
-function useCoarsePointer() {
-  const query = "(pointer: coarse)";
-  const [coarse, setCoarse] = useState(() => window.matchMedia?.(query).matches);
+function useMedia(query: string) {
+  const [on, setOn] = useState(() => window.matchMedia?.(query).matches);
   useEffect(() => {
     const m = window.matchMedia?.(query);
     if (!m) return;
-    const on = () => setCoarse(m.matches);
-    m.addEventListener("change", on);
-    return () => m.removeEventListener("change", on);
-  }, []);
-  return coarse;
+    const change = () => setOn(m.matches);
+    change();
+    m.addEventListener("change", change);
+    return () => m.removeEventListener("change", change);
+  }, [query]);
+  return on;
 }
 
 /** Why a card the player tapped can't be played. */
@@ -60,7 +59,9 @@ export function Table({ model, onMenu }: { model: TableModel; onMenu: () => void
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const holdTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const prev = useRef<PlayerView | null>(null);
-  const coarse = useCoarsePointer();
+  // Touch screens get tap-to-select, tap-again-to-play; a mouse plays on the first click.
+  const coarse = useMedia("(pointer: coarse)");
+  const narrow = useMedia("(max-width: 640px)");
   const [selected, setSelected] = useState<Card | null>(null);
   const flickStart = useRef<{ x: number; y: number; card: Card } | null>(null);
   const suppressClick = useRef(false);
@@ -115,7 +116,7 @@ export function Table({ model, onMenu }: { model: TableModel; onMenu: () => void
       setDealing(true);
       setConsidering(null);
       sfx.deal();
-      if (view.thrownIn && view.dealId > before.dealId) flash(`Everyone passed. ${view.dealer === YOU ? "You deal" : `${NAMES[view.dealer]} deals`} again.`, "info");
+      if (view.thrownIn && view.dealId > before.dealId) flash(`Everyone passed. New cards: ${view.dealer === YOU ? "you deal" : `${NAMES[view.dealer]} deals`}.`, "info");
       return;
     }
     if (view.calls.length > before.calls.length) {
@@ -180,7 +181,10 @@ export function Table({ model, onMenu }: { model: TableModel; onMenu: () => void
   const hand = useMemo(() => displaySort(view.hand, previewTrump), [view.hand, previewTrump]);
   const lastTrick = view.tricks.length ? view.tricks[view.tricks.length - 1] : null;
 
-  useEffect(() => setSelected(null), [view.turn, view.phase, view.tricks.length, view.dealId]);
+  useEffect(() => {
+    setSelected(null);
+    setHint(null);
+  }, [view.turn, view.phase, view.tricks.length, view.dealId]);
 
   function commit(card: Card) {
     setSelected(null);
@@ -201,7 +205,7 @@ export function Table({ model, onMenu }: { model: TableModel; onMenu: () => void
       return;
     }
     if (view.phase === "playing") {
-      setHint(busy ? "Collecting the trick…" : illegalHint(view, card));
+      setHint(busy && view.out !== YOU ? "Collecting the trick…" : illegalHint(view, card));
       if (!busy) sfx.error();
     } else if (calling) setHint(view.turn === YOU ? "Settle trumps first." : "Trumps aren't settled yet.");
   }
@@ -246,12 +250,30 @@ export function Table({ model, onMenu }: { model: TableModel; onMenu: () => void
       ? "call"
       : view.phase === "playing" && !busy && view.trump !== null && view.out !== YOU && coach.isSeen("call") && !coach.isSeen("bowers")
         ? "bowers"
-        : canPlay && coach.isSeen("bowers") && !coach.isSeen("play")
+        : canPlay && coach.isSeen("bowers") && !coach.isSeen("play") && !(narrow && (hint !== null || selected !== null))
           ? "play"
           : null;
 
+  const tipCard = tip && (
+    <CoachTip
+      key={tip}
+      step={`Tip ${["call", "bowers", "play"].indexOf(tip) + 1} of 3`}
+      title={tip === "call" ? "Choosing trumps" : tip === "bowers" ? "The two bowers" : "Playing a card"}
+      onDismiss={() => coach.dismiss(tip)}
+      onSkipAll={coach.dismissAll}
+    >
+      {tip === "call" && "Trumps beat every other suit. Call them if you're strong in that suit: your team then needs three of the five tricks, or the opponents score 2."}
+      {tip === "bowers" && view.trump !== null && (
+        <>
+          With {SUIT_NAMES[view.trump]} as trumps, the best card is J{SUIT_SYMBOLS[view.trump]}, the right bower. Next is J{SUIT_SYMBOLS[suitOf(leftBower(view.trump))]}, the left bower: it counts as a {SUIT_NAMES[view.trump].slice(0, -1)} this hand. Both wear a gold badge.
+        </>
+      )}
+      {tip === "play" && `Follow the suit led if you can. ${coarse ? "Tap a bright card, then tap it again (or flick it up)." : "Click a bright card to play it."} ${coarse ? "Tap" : "Click"} a dim one to see why it's blocked.`}
+    </CoachTip>
+  );
+
   return (
-    <div className="table-screen">
+    <div className={`table-screen ${tip ? "has-tip" : ""}`}>
       <header className="topbar">
         <button className="icon-btn" onClick={onMenu} aria-label="Pause and menu">
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M8 5v14M16 5v14" stroke="currentColor" strokeWidth="3" strokeLinecap="round" /></svg>
@@ -304,11 +326,14 @@ export function Table({ model, onMenu }: { model: TableModel; onMenu: () => void
           ))}
         </div>
 
-        {calling && <CallPanel view={view} considering={considering} onConsider={setConsidering} onCall={model.call} />}
+        {calling && <CallPanel tip={narrow ? tipCard : null} view={view} considering={considering} onConsider={setConsidering} onCall={model.call} />}
 
         {moment && (
           <div key={moment.id} className={`moment is-${moment.tone}`} role="status">{moment.text}</div>
         )}
+
+        {/* On a phone a tip sits in the call panel, or just above your hand: never over the score, the seats or the trick. */}
+        {narrow && !calling && tipCard}
 
         <div className="self-plate">
           <SeatPlate seat={YOU} view={view} toAct={canAct} />
@@ -336,23 +361,7 @@ export function Table({ model, onMenu }: { model: TableModel; onMenu: () => void
         </div>
       </footer>
 
-      {tip && (
-        <CoachTip
-          key={tip}
-          step={`Tip ${["call", "bowers", "play"].indexOf(tip) + 1} of 3`}
-          title={tip === "call" ? "Choosing trumps" : tip === "bowers" ? "The two bowers" : "Playing a card"}
-          onDismiss={() => coach.dismiss(tip)}
-          onSkipAll={coach.dismissAll}
-        >
-          {tip === "call" && "Trumps beat every other suit. Whoever calls them needs three of the five tricks with their partner, so say yes with strong cards in that suit. Otherwise pass: failing costs you 2 points."}
-          {tip === "bowers" && view.trump !== null && (
-            <>
-              With {SUIT_NAMES[view.trump]} as trumps, the best card is J{SUIT_SYMBOLS[view.trump]}, the right bower. Next is J{SUIT_SYMBOLS[suitOf(leftBower(view.trump))]}, the left bower: it counts as a {SUIT_NAMES[view.trump].slice(0, -1)} this hand. Both wear a gold badge.
-            </>
-          )}
-          {tip === "play" && `Follow the suit led if you can. ${coarse ? "Tap a bright card, then tap it again (or flick it up)." : "Click a bright card to play it."} ${coarse ? "Tap" : "Click"} a dim one to see why it's blocked.`}
-        </CoachTip>
-      )}
+      {!narrow && tipCard}
       {panel === "scores" && <ScoreSheet view={view} onClose={() => setPanel(null)} />}
       {panel === "last" && lastTrick && <LastTrickDialog trick={lastTrick} trump={view.trump} onClose={() => setPanel(null)} />}
       {panel === "trump" && view.trump !== null && <TrumpDialog trump={view.trump} onClose={() => setPanel(null)} />}
@@ -394,7 +403,7 @@ function TeamBoard({ view, onOpen }: { view: PlayerView; onOpen: () => void }) {
   );
 }
 
-function CallPanel({ view, considering, onConsider, onCall }: { view: PlayerView; considering: Suit | null; onConsider: (s: Suit | null) => void; onCall: (c: Call) => void }) {
+function CallPanel({ tip, view, considering, onConsider, onCall }: { tip: ReactNode; view: PlayerView; considering: Suit | null; onConsider: (s: Suit | null) => void; onCall: (c: Call) => void }) {
   const [alone, setAlone] = useState(false);
   const myTurn = view.turn === YOU;
   useEffect(() => setAlone(false), [view.dealId, view.phase]);
@@ -411,6 +420,7 @@ function CallPanel({ view, considering, onConsider, onCall }: { view: PlayerView
   const title = round === 1 ? `Make ${SUIT_NAMES[upSuit]} trumps?` : view.canPass ? "Name another suit?" : "You must name a suit";
   return (
     <div className={`bid-panel call-panel ${myTurn ? "" : "is-compact"}`}>
+      {tip}
       <div className="call-top">
         <div className={`upcard ${round === 2 ? "is-down" : ""}`}>
           <PlayingCard card={view.up} faceDown={round === 2} className="upcard-card" />
@@ -436,7 +446,7 @@ function CallPanel({ view, considering, onConsider, onCall }: { view: PlayerView
           <p className="muted small call-explain">
             {round === 1
               ? `${view.dealer === YOU ? "You deal, so you'd take" : `${NAMES[view.dealer]} ${isPartner(view.dealer) ? "(your partner) " : ""}deals, so ${dealerName} would take`} this card${view.dealer === YOU ? " and put one down." : isPartner(view.dealer) ? "." : ": good for them."}`
-              : "Pick the suit you're strongest in."}{bowerNote && <strong> {bowerNote}</strong>}
+              : `${view.canPass ? "" : "Everyone passed and you deal, so you can't. "}Pick the suit you're strongest in.`}{bowerNote && <strong> {bowerNote}</strong>}
           </p>
           {round === 2 && (
             <div className="suit-grid" role="radiogroup" aria-label="Suit to make trumps">
@@ -447,10 +457,10 @@ function CallPanel({ view, considering, onConsider, onCall }: { view: PlayerView
               ))}
             </div>
           )}
-          <label className="toggle alone-toggle">
+          {!tip && <label className="toggle alone-toggle">
             <input type="checkbox" checked={alone} onChange={(e) => setAlone(e.target.checked)} />
             <span>Go alone <small className="muted">(no partner; all five tricks scores 4)</small></span>
-          </label>
+          </label>}
           <div className="call-buttons">
             {view.canPass && <button className="secondary-btn" onClick={() => onCall({ type: "pass" })}>Pass</button>}
             {round === 1 ? (

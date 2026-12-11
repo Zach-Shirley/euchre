@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { CLUBS, DECK, DIAMONDS, HEARTS, SPADES, ACE, JACK, KING, NINE, TEN, QUEEN, effectiveSuit, leftBower, makeCard as mk, power, rightBower, sisterSuit } from "../src/engine/cards";
+import { CLUBS, DECK, DIAMONDS, HEARTS, SPADES, ACE, JACK, KING, NINE, TEN, QUEEN, effectiveSuit, leftBower, makeCard as mk, power, rightBower, sisterSuit, suitOf } from "../src/engine/cards";
 import { beats, createGame, discardCard, legalCards, makeCall, nextHand, partnerOf, playCard, scoreHand, sitsOut, trickWinner, type GameState, type Seat } from "../src/engine/game";
 import { viewFor } from "../src/engine/view";
-import { botAct, sampleHands } from "../src/bots/bots";
+import { botAct, chooseCall, sampleHands } from "../src/bots/bots";
 
 const pass = { type: "pass" } as const;
 const newGame = (stickDealer = false, seed = 5) => createGame({ stickDealer }, seed);
@@ -199,6 +199,23 @@ describe("hidden information", () => {
       const all = hands.flat();
       expect(new Set([...all, ...played]).size).toBe(all.length + played.length);
       hands.forEach((h, seat) => seat !== v.out && expect(h.length).toBe(v.handCounts[seat]));
+    }
+  });
+});
+
+describe("bots near the end of the game", () => {
+  it("never go alone within two points of winning", () => {
+    const base = createGame({ stickDealer: true }, 5);
+    const up = base.up;
+    const suit = suitOf(up);
+    // The best possible hand in the turned-up suit: both bowers and the top trumps left.
+    const hand = DECK.filter((c) => c !== up)
+      .sort((a, b) => power(b, suit) - power(a, suit))
+      .slice(0, 5);
+    const at = (score: number) => ({ ...viewFor({ ...base, scores: [score, score] }, base.turn), hand });
+    for (const level of ["normal", "hard"] as const) {
+      expect(chooseCall(at(0), level)).toEqual({ type: "order", alone: true });
+      expect(chooseCall(at(8), level)).toEqual({ type: "order", alone: false });
     }
   });
 });

@@ -1798,7 +1798,7 @@ button:disabled {
 }
 
 /* ---- first-game coach tips: top right on wide screens, clear of the bid panel and the trick;
-   on phones, over the scoreboard and the top seat, which is the only strip the bid panel leaves free. */
+   on phones, inside the call panel or just above your hand (see the end of this file). */
 .coach-tip {
   position: absolute;
   z-index: 40;
@@ -2328,6 +2328,57 @@ button:disabled {
 }
 @media (max-width: 374px) {
   .trump-chip b {
+    display: none;
+  }
+}
+
+/* ---- tips on phones */
+@media (max-width: 640px) {
+  .coach-tip {
+    top: auto;
+    left: 8px;
+    bottom: 60px;
+    width: calc(100% - 16px);
+    max-width: none;
+  }
+  .call-panel .coach-tip {
+    position: static;
+    width: auto;
+    padding: 0 0 8px;
+    border-width: 0 0 1px;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    animation: none;
+  }
+  .has-tip .status-line {
+    visibility: hidden;
+  }
+}
+/* Room for the dealer and "alone" tags on one line. */
+@media (max-width: 640px) {
+  .plate {
+    max-width: 190px;
+  }
+}
+@media (max-width: 640px) {
+  .has-tip .call-explain {
+    display: none;
+  }
+  .has-tip .moment {
+    bottom: 206px;
+  }
+}
+@media (max-width: 640px) and (max-height: 720px) {
+  .coach-tip {
+    bottom: 4px;
+  }
+  .has-tip .moment {
+    bottom: 152px;
+  }
+}
+@media (max-width: 640px) and (max-height: 720px) {
+  .has-tip .call-panel > .center {
     display: none;
   }
 }

@@ -1,5 +1,5 @@
 import { ACE, DECK, JACK, KING, SUITS, effectiveSuit, power, rankOf, suitOf, type Card, type Suit } from "../engine/cards";
-import { beats, discardCard, legalCards, makeCall, nextSeat, partnerOf, playCard, scoreHand, teamOf, trickWinner, type Call, type GameState, type Play, type Seat } from "../engine/game";
+import { TARGET, beats, discardCard, legalCards, makeCall, nextSeat, partnerOf, playCard, scoreHand, teamOf, trickWinner, type Call, type GameState, type Play, type Seat } from "../engine/game";
 import { shuffleInPlace, type Rng } from "../engine/rng";
 import { viewFor, type PlayerView } from "../engine/view";
 
@@ -56,7 +56,11 @@ function handIfOrdered(view: PlayerView): Card[] {
   return six.filter((c) => c !== drop);
 }
 
+/** Within two points of winning, all five tricks with a partner is enough: never worth going alone. */
+const aloneHelps = (view: PlayerView) => view.scores[teamOf(view.seat)] < TARGET - 2;
+
 function heuristicCall(view: PlayerView, need: number, aloneNeed: number, noise: () => number): Call {
+  if (!aloneHelps(view)) aloneNeed = Infinity;
   if (view.phase === "order") {
     const est = estimateTricks(handIfOrdered(view), suitOf(view.up)) + noise();
     return est + upcardSwing(view) >= need ? { type: "order", alone: est >= aloneNeed } : { type: "pass" };
@@ -80,22 +84,24 @@ const CALL_SAMPLES = 120;
 /** Keeps a slow phone responsive: stop imagining deals after this long. */
 const TIME_CAP_MS = 140;
 const MIN_SAMPLES = 24;
-/** Points a Hard bot must expect before it calls. Tuned in scripts/sim.ts. */
-const CALL_EDGE = { order: 0.25, name: 0.1 };
+/** What a Hard bot needs beyond passing before it calls, and beyond a plain call before it goes alone. Tuned in scripts/sim.ts. */
+export const HARD = { callEdge: 0.1, aloneEdge: 0.3 };
 
 function hardCall(view: PlayerView, rng: Rng): Call {
   const suits = view.phase === "order" ? [suitOf(view.up)] : SUITS.filter((s) => s !== suitOf(view.up));
   const hand = view.phase === "order" ? handIfOrdered(view) : view.hand;
-  const options = suits.filter((suit) => estimateTricks(hand, suit) >= 1).flatMap((suit) => [false, true].map((alone) => ({ suit, alone, ev: 0 })));
+  const options = suits.filter((suit) => estimateTricks(hand, suit) >= 1).flatMap((suit) => (aloneHelps(view) ? [false, true] : [false]).map((alone) => ({ suit, alone, ev: 0 })));
   const start = performance.now();
+  let pass = 0;
   let n = 0;
   for (; n < CALL_SAMPLES && (n < MIN_SAMPLES || performance.now() - start < TIME_CAP_MS); n++) {
-    const hands = sampleHands(view, rng);
+    const hands = likelyHands(view, rng);
+    if (view.canPass) pass += playOutPass(view, hands);
     for (const o of options) o.ev += playOutCall(view, hands, o.suit, o.alone);
   }
-  for (const o of options) o.ev /= n;
+  for (const o of options) o.ev = o.ev / n - (o.alone ? HARD.aloneEdge : 0);
   const best = options.length ? options.reduce((a, b) => (b.ev > a.ev ? b : a)) : null;
-  if (view.canPass && (!best || best.ev < CALL_EDGE[view.phase as "order" | "name"])) return { type: "pass" };
+  if (view.canPass && (!best || best.ev < pass / n + HARD.callEdge)) return { type: "pass" };
   if (!best) return suggestCall(view);
   return view.phase === "order" ? { type: "order", alone: best.alone } : { type: "name", suit: best.suit, alone: best.alone };
 }
@@ -110,6 +116,22 @@ function playOutCall(view: PlayerView, dealt: Card[][], trump: Suit, alone: bool
     hands[view.dealer] = six.filter((c) => c !== drop);
   } else seen[view.up] = 1;
   return rollout({ hands, trump, maker: view.seat, out, trick: [], turn: nextSeat(view.dealer, out), seen, won: [0, 0] }, view.seat);
+}
+
+/** Imagines passing: everyone after this player calls the steady way on the sampled deal. */
+function playOutPass(view: PlayerView, dealt: Card[][]): number {
+  let v: PlayerView = view;
+  for (;;) {
+    const next = nextSeat(v.seat, null);
+    if (v.seat === view.dealer) {
+      if (v.phase === "name") return 0;
+      v = { ...v, phase: "name" };
+    }
+    v = { ...v, seat: next, turn: next, hand: dealt[next], canPass: !(v.phase === "name" && next === view.dealer && view.rules.stickDealer) };
+    const call = suggestCall(v);
+    if (call.type === "pass") continue;
+    return -playOutCall(v, dealt, call.type === "order" ? suitOf(view.up) : call.suit, call.alone) * (teamOf(next) === teamOf(view.seat) ? -1 : 1);
+  }
 }
 
 export function chooseCall(view: PlayerView, difficulty: Difficulty, rng: Rng = Math.random): Call {
@@ -240,7 +262,7 @@ function hardCard(view: PlayerView, rng: Rng): Card {
   const start = performance.now();
   let n = 0;
   for (; n < PLAY_SAMPLES && (n < MIN_SAMPLES || performance.now() - start < TIME_CAP_MS); n++) {
-    const hands = sampleHands(view, rng);
+    const hands = likelyHands(view, rng);
     view.legal.forEach((card, k) => {
       const w: World = { hands: hands.map((h) => [...h]), trump: view.trump!, maker: view.maker!, out: view.out, trick: [...view.trick], turn: view.seat, seen: seen.slice(), won: [won[0], won[1]] };
       step(w, card);
@@ -303,6 +325,28 @@ export function sampleHands(view: PlayerView, rng: Rng): Card[][] {
     }
     if (ok) return hands;
   }
+}
+
+/** A sampled deal that fits the calling so far: players who passed had no clear call, and the caller has some strength. */
+function likelyHands(view: PlayerView, rng: Rng): Card[][] {
+  const upSuit = suitOf(view.up);
+  let hands = sampleHands(view, rng);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const odd = view.calls.some(({ seat, round, call }) => {
+      if (seat === view.seat || seat === view.out) return false;
+      // What they held when they called: what's left now, and what they've played since.
+      const held = [...hands[seat]];
+      for (const p of [...view.tricks.flatMap((t) => t.plays), ...view.trick]) if (p.seat === seat) held.push(p.card);
+      if (call.type !== "pass") return estimateTricks(held, view.trump!) < 1.6;
+      // A dealer who was ordered up afterwards no longer holds the hand they passed on.
+      if (view.pickedUp && seat === view.dealer) return false;
+      if (round === 1) return estimateTricks(held, upSuit) >= 2.7;
+      return SUITS.some((suit) => suit !== upSuit && estimateTricks(held, suit) >= 2.6);
+    });
+    if (!odd) break;
+    hands = sampleHands(view, rng);
+  }
+  return hands;
 }
 
 interface World {
