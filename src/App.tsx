@@ -62,6 +62,7 @@ function Home({ settings, setSettings, onPlay }: { settings: Settings; setSettin
   const saved = useMemo(() => savedGame(), []);
   const record = useMemo(() => getRecord(), []);
   const [dialog, setDialog] = useState<null | "rules" | "record">(null);
+  const [confirmNew, setConfirmNew] = useState(false);
   const fan = [makeCard(CLUBS, ACE), makeCard(HEARTS, ACE), makeCard(DIAMONDS, JACK), makeCard(HEARTS, JACK)];
   return (
     <div className="home">
@@ -81,7 +82,9 @@ function Home({ settings, setSettings, onPlay }: { settings: Settings; setSettin
               Resume game <small>{saved.state.scores[0]} to {saved.state.scores[1]} · {saved.difficulty}</small>
             </button>
           )}
-          <button className={saved ? "secondary-btn wide" : "primary-btn wide"} onClick={() => onPlay(false)}>New game</button>
+          <button className={saved ? "secondary-btn wide" : "primary-btn wide"} onClick={() => (saved && !confirmNew ? setConfirmNew(true) : onPlay(false))}>
+            {confirmNew ? "Tap again to drop the saved game" : "New game"}
+          </button>
           <DifficultyPicker value={settings.difficulty} onChange={(difficulty) => setSettings({ ...settings, difficulty })} />
           <label className="toggle">
             <input type="checkbox" checked={settings.rules.stickDealer} onChange={(e) => setSettings({ ...settings, rules: { stickDealer: e.target.checked } })} />
